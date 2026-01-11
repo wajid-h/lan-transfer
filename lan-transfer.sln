@@ -1,0 +1,24 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.5.2.0
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "lan-transfer", "lan-transfer.csproj", "{C1A7E942-B1F4-8F46-30B4-1B823E389373}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{C1A7E942-B1F4-8F46-30B4-1B823E389373}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C1A7E942-B1F4-8F46-30B4-1B823E389373}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C1A7E942-B1F4-8F46-30B4-1B823E389373}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C1A7E942-B1F4-8F46-30B4-1B823E389373}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {E103C802-9652-4DBA-9473-F1D93F3F342E}
+	EndGlobalSection
+EndGlobal
