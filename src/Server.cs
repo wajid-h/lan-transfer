@@ -1,90 +1,148 @@
+using System;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-
+using System.Collections.Generic;
 
 class Server
 {
-
-    public static List<FileInfo>  ShareableFiles = []; 
+    public static List<FileInfo> ShareableFiles = new();
 
     public static FileInfo[] GetShareableFiles(DirectoryInfo directory)
     {
         return directory.GetFiles("*", SearchOption.AllDirectories);
     }
 
-
     public static void Main(string[] args)
     {
         DirectoryInfo d_info = new("share");
-        if (d_info.Exists)
-        Console.WriteLine($"Share directory: {d_info.FullName}");
-        else
+
+        if (!d_info.Exists)
         {
-            Console.WriteLine($"Share directory could not be initialized, goodbye!");
+            Console.WriteLine("Share directory could not be initialized, goodbye!");
             return;
-
         }
-        ShareableFiles = [..GetShareableFiles(d_info)];
+
+        Console.WriteLine($"Share directory: {d_info.FullName}");
+
+        ShareableFiles = new List<FileInfo>(GetShareableFiles(d_info));
+
         Console.WriteLine("Share directory active.");
-        Console.WriteLine("Server starting..");
-        Console.ForegroundColor = ConsoleColor.Green;
-        Console.WriteLine("Server running at  127.0.1:8080");
-        Console.ResetColor();
-        RunServer("127.0.0.1" , 8080);
+        Console.WriteLine("Server starting...\n");
 
-    }   
+        PrintLANAddresses(8080);
 
-    public static async void RunServer(string ipAddress,  ushort port)
+        RunServer(IPAddress.Any, 8080);
+    }
+
+    public static void PrintLANAddresses(int port)
     {
-        IPAddress address =  IPAddress.Parse(ipAddress);
-        IPEndPoint endpoint = new (address, port);
+        var host = Dns.GetHostEntry(Dns.GetHostName());
 
-        Socket server  =  new (address.AddressFamily, SocketType.Stream, ProtocolType.Tcp  );
-            
+        Console.ForegroundColor = ConsoleColor.Green;
+
+        foreach (var ip in host.AddressList)
+        {
+            if (ip.AddressFamily == AddressFamily.InterNetwork)
+            {
+                Console.WriteLine($"Server running at http://{ip}:{port}");
+            }
+        }
+
+        Console.ResetColor();
+        Console.WriteLine();
+    }
+
+    public static void RunServer(IPAddress ipAddress, ushort port)
+    {
+        IPEndPoint endpoint = new(ipAddress, port);
+
+        Socket server = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+
         server.Bind(endpoint);
+        server.Listen(10);
 
-        server.Listen();
+        Console.WriteLine("Listening for connections...\n");
 
         while (true)
         {
-            Socket clientSocket =   server.Accept();
-            byte[]  recievedBuffer =  new byte[1024];   
-            clientSocket.Receive(recievedBuffer, SocketFlags.None); 
-            string requestContent  =  Encoding.ASCII.GetString(recievedBuffer);
-            string[]  headers =  requestContent.Split("\r\n");     
-            string[]  requestLine = headers[0].Split(" ");
+            Socket clientSocket = server.Accept();
 
-            string requestFile = requestLine[1];
+            try
+            {
+                byte[] buffer = new byte[1024];
+                int received = clientSocket.Receive(buffer);
 
-            Console.WriteLine($"Looking for file: {requestFile} ");
+                string request = Encoding.ASCII.GetString(buffer, 0, received);
 
-            FileInfo? f_info =  GetCachedFile(requestFile);
+                string[] lines = request.Split("\r\n");
+                string[] requestLine = lines[0].Split(" ");
 
-            if(f_info != null)
-            {   
-                FileStream reader = f_info.OpenRead();
-                
-                long  fileLength =  reader.Length;
-                byte[] sendBuff =  new byte[fileLength];
-                reader.ReadExactly(sendBuff);
-                clientSocket.Send(sendBuff, SocketFlags.None);
-                clientSocket.Send(Encoding.ASCII.GetBytes("200 OK"));   
+                string requestFile = requestLine[1];
 
+                Console.WriteLine($"Request: {requestFile}");
+
+                FileInfo? f_info = GetCachedFile(requestFile);
+
+                if (f_info != null)
+                {
+                    SendFile(clientSocket, f_info);
+                }
+                else
+                {
+                    Send404(clientSocket);
+                }
             }
-            else
-                clientSocket.Send(Encoding.ASCII.GetBytes("404 NOT FOUND"));
-            
-            
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error: {ex.Message}");
+            }
+
             clientSocket.Close();
         }
+    }
 
-    }   
+    public static void SendFile(Socket client, FileInfo file)
+    {
+        using FileStream fs = new(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read,
+                                  bufferSize: 65536, useAsync: false);
+
+        long fileSize = fs.Length;
+        string header =
+            "HTTP/1.1 200 OK\r\n" +
+            $"Content-Length: {fileSize}\r\n" +
+            "Connection: close\r\n\r\n";
+
+        client.Send(Encoding.ASCII.GetBytes(header));
+        client.SendBufferSize = 65536;
+
+        byte[] chunk = new byte[65536]; // 64 KB chunks
+        int bytesRead;
+        while ((bytesRead = fs.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            int totalSent = 0;
+            while (totalSent < bytesRead) // guard against partial sends
+            {
+                int sent = client.Send(chunk, totalSent, bytesRead - totalSent, SocketFlags.None);
+                totalSent += sent;
+            }
+        }
+    }
+
+    public static void Send404(Socket client)
+    {
+        string header =
+            "HTTP/1.1 404 Not Found\r\n" +
+            "Content-Length: 0\r\n" +
+            "Connection: close\r\n\r\n";
+
+        client.Send(Encoding.ASCII.GetBytes(header));
+    }
 
     public static FileInfo? GetCachedFile(string name)
     {
-        string fileName =  name.Replace("/", "");
-        return ShareableFiles.Find(q =>  q.Name == fileName);
+        string fileName = name.Replace("/", "");
+        return ShareableFiles.Find(q => q.Name.Equals(fileName, StringComparison.OrdinalIgnoreCase));
     }
 }
-
