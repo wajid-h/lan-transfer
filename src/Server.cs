@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Collections.Generic;
+using System.IO.Compression;
 
 class Server
 {
@@ -57,7 +58,6 @@ class Server
     public static void RunServer(IPAddress ipAddress, ushort port)
     {
         IPEndPoint endpoint = new(ipAddress, port);
-
         Socket server = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
 
         server.Bind(endpoint);
@@ -79,15 +79,20 @@ class Server
                 string[] lines = request.Split("\r\n");
                 string[] requestLine = lines[0].Split(" ");
 
-                string requestFile = requestLine[1];
+                string requestPath = requestLine[1].Trim('/');
 
-                Console.WriteLine($"Request: {requestFile}");
+                Console.WriteLine($"Request: {requestPath}");
 
-                FileInfo? f_info = GetCachedFile(requestFile);
+                var file = GetCachedFile(requestPath);
+                var dir = GetDirectory(requestPath);
 
-                if (f_info != null)
+                if (file != null)
                 {
-                    SendFile(clientSocket, f_info);
+                    SendFile(clientSocket, file);
+                }
+                else if (dir != null)
+                {
+                    SendDirectoryAsZip(clientSocket, dir);
                 }
                 else
                 {
@@ -109,24 +114,59 @@ class Server
                                   bufferSize: 65536, useAsync: false);
 
         long fileSize = fs.Length;
+
         string header =
             "HTTP/1.1 200 OK\r\n" +
             $"Content-Length: {fileSize}\r\n" +
+            $"Content-Disposition: attachment; filename=\"{file.Name}\"\r\n" +
             "Connection: close\r\n\r\n";
 
         client.Send(Encoding.ASCII.GetBytes(header));
-        client.SendBufferSize = 65536;
 
-        byte[] chunk = new byte[65536]; // 64 KB chunks
+        byte[] chunk = new byte[65536];
         int bytesRead;
+
         while ((bytesRead = fs.Read(chunk, 0, chunk.Length)) > 0)
         {
             int totalSent = 0;
-            while (totalSent < bytesRead) // guard against partial sends
+            while (totalSent < bytesRead)
             {
                 int sent = client.Send(chunk, totalSent, bytesRead - totalSent, SocketFlags.None);
                 totalSent += sent;
             }
+        }
+    }
+
+    public static void SendDirectoryAsZip(Socket client, DirectoryInfo dir)
+    {
+        string tempZip = Path.GetTempFileName() + ".zip";
+
+        try
+        {
+            ZipFile.CreateFromDirectory(dir.FullName, tempZip);
+
+            using FileStream fs = new(tempZip, FileMode.Open, FileAccess.Read);
+
+            string header =
+                "HTTP/1.1 200 OK\r\n" +
+                $"Content-Length: {fs.Length}\r\n" +
+                $"Content-Disposition: attachment; filename=\"{dir.Name}.zip\"\r\n" +
+                "Connection: close\r\n\r\n";
+
+            client.Send(Encoding.ASCII.GetBytes(header));
+
+            byte[] buffer = new byte[65536];
+            int read;
+
+            while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                client.Send(buffer, 0, read, SocketFlags.None);
+            }
+        }
+        finally
+        {
+            if (File.Exists(tempZip))
+                File.Delete(tempZip);
         }
     }
 
@@ -142,7 +182,22 @@ class Server
 
     public static FileInfo? GetCachedFile(string name)
     {
-        string fileName = name.Replace("/", "");
-        return ShareableFiles.Find(q => q.Name.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+        string fileName = Path.GetFileName(name);
+
+        return ShareableFiles.Find(q =>
+            q.Name.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static DirectoryInfo? GetDirectory(string name)
+    {
+        DirectoryInfo baseDir = new("share");
+
+        foreach (var dir in baseDir.GetDirectories("*", SearchOption.AllDirectories))
+        {
+            if (dir.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                return dir;
+        }
+
+        return null;
     }
 }
